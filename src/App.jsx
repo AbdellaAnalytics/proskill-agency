@@ -383,7 +383,7 @@ const sb = {
 // ═══════════════════════════════════════════════════════════════════
 const ADMIN_EMAIL = "Mohamed.abdullah969@gmail.com";
 const ADMIN_WA = "201270935507";
-const BUILD_TAG = "v10.1 · access";  // shown under the logo so it is obvious which build is live
+const BUILD_TAG = "v10.2 · refunds";  // shown under the logo so it is obvious which build is live
 // LinkedIn brand blue — used so its alerts stand apart from the amber/red ones.
 const LI_BLUE = "#0a66c2";
 // Any service whose name mentions LinkedIn counts, so "LinkedIn verification"
@@ -665,6 +665,25 @@ function makeTheme(dark, isMobile) {
 // ═══════════════════════════════════════════════════════════════════
 // 🛠️ HELPER FUNCTIONS
 // ═══════════════════════════════════════════════════════════════════
+// A refund is stored in the sale's own currency (refundAmount), while totals
+// are in EGP (priceEGP). Convert it with the sale's own rate, priceEGP / price,
+// so a $10 refund on a USD sale takes off its EGP value, not 10 pounds.
+function refundEGP(a) {
+  if (!a || !a.refunded) return 0;
+  const gross = a.priceEGP || a.price || 0;
+  const orig = Number(a.price) || 0;
+  const rate = a.currency && a.currency !== "EGP" && orig > 0 ? gross / orig : 1;
+  return Math.min(gross, Math.round((Number(a.refundAmount) || 0) * rate * 100) / 100);
+}
+// Revenue of a sale after its refund, in EGP. Used by the Overview and Reports alike.
+function netRevEGP(a) {
+  return Math.max(0, (a.priceEGP || a.price || 0) - refundEGP(a));
+}
+// The day a refund belongs to. Older refunds have no refundDate; fall back to
+// refundedAt, then to the sale's date, so a date filter never drops them.
+function refundDay(a) {
+  return a.refundDate || (a.refundedAt || "").slice(0, 10) || a.soldDate || "";
+}
 function todayStr() {
   const t = new Date();
   return t.getFullYear() + "-" + String(t.getMonth() + 1).padStart(2, "0") + "-" + String(t.getDate()).padStart(2, "0");
@@ -3762,12 +3781,7 @@ export default function App() {
   const calcStats = useCallback((sl) => {
     const byS = {};
     // Helper: gives the effective revenue for a sale (subtracts refund if any)
-    const netRev = (a) => {
-      const gross = a.priceEGP || a.price || 0;
-      if (!a.refunded) return gross;
-      // Convert refundAmount (in original currency) — assume same currency, simple
-      return Math.max(0, gross - (a.refundAmount || 0));
-    };
+    const netRev = netRevEGP;
     svcNames.forEach(s => {
       const all = sl.filter(a => a.service === s);
       const sold = all.filter(a => a.done);
@@ -4408,18 +4422,14 @@ export default function App() {
     const { s, e } = commissionPeriodRange;
     const inRange = (d) => d >= s && d <= e;
     // Helper: net price after refund
-    const netPrice = (a) => {
-      const gross = a.priceEGP || a.price || 0;
-      if (!a.refunded) return gross;
-      return Math.max(0, gross - (a.refundAmount || 0));
-    };
+    const netPrice = netRevEGP;
     // Members only see their own row
     const viewTeam = (isAdmin || (memberActions && memberActions.viewCommissionAll)) ? team : team.filter(m => m.id === memberId);
     return viewTeam.map(m => {
       const memberSales = sales.filter(a => a.done && a.assignedTo === m.id && inRange(a.soldDate));
       const revenue = memberSales.reduce((sum, a) => sum + netPrice(a), 0);
       const grossRevenue = memberSales.reduce((sum, a) => sum + (a.priceEGP || a.price || 0), 0);
-      const refundedAmount = memberSales.reduce((sum, a) => sum + (a.refunded ? (a.refundAmount || 0) : 0), 0);
+      const refundedAmount = memberSales.reduce((sum, a) => sum + refundEGP(a), 0);
       const cost = memberSales.reduce((sum, a) => sum + (a.costEGP || a.costPrice || 0), 0);
       const profit = revenue - cost;
       const rate = m.commissionRate || 0;
@@ -12271,7 +12281,8 @@ export default function App() {
                 return true;
               });
               const repDone = repFiltered.filter(a => a.done);
-              const repRev = repDone.reduce((s, a) => s + (a.priceEGP || a.price || 0), 0);
+              // Net of refunds, the same figure the Overview shows.
+              const repRev = repDone.reduce((s, a) => s + netRevEGP(a), 0);
               const repCost = repDone.reduce((s, a) => s + (a.costEGP || a.costPrice || 0), 0);
               const repProfit = repRev - repCost;
               // Save in a variable the sub-tabs can read
@@ -12289,7 +12300,7 @@ export default function App() {
                 const k = a.service || "Unknown";
                 if (!byProd[k]) byProd[k] = { count: 0, rev: 0 };
                 byProd[k].count++;
-                byProd[k].rev += (a.priceEGP || a.price || 0);
+                byProd[k].rev += netRevEGP(a);
               });
               const prodList = Object.keys(byProd).map(k => ({ name: k, ...byProd[k] })).sort((a, b) => b.rev - a.rev);
               // Trend (daily)
@@ -12298,7 +12309,7 @@ export default function App() {
                 const d = a.soldDate || "";
                 if (!trendDays[d]) trendDays[d] = { count: 0, rev: 0 };
                 trendDays[d].count++;
-                trendDays[d].rev += (a.priceEGP || a.price || 0);
+                trendDays[d].rev += netRevEGP(a);
               });
               const trendArr = Object.keys(trendDays).sort().slice(-14).map(d => ({
                 label: d.slice(-5), count: trendDays[d].count, rev: trendDays[d].rev,
@@ -13066,8 +13077,8 @@ export default function App() {
                 const k = a.service || "Unknown";
                 if (!byProd[k]) byProd[k] = { count: 0, rev: 0, profit: 0 };
                 byProd[k].count++;
-                byProd[k].rev += (a.priceEGP || a.price || 0);
-                byProd[k].profit += ((a.priceEGP || a.price || 0) - (a.costEGP || a.costPrice || 0));
+                byProd[k].rev += netRevEGP(a);
+                byProd[k].profit += (netRevEGP(a) - (a.costEGP || a.costPrice || 0));
               });
               const prodArr = Object.keys(byProd).map(k => ({ name: k, ...byProd[k] }));
               const topProd = prodArr.sort((a, b) => b.rev - a.rev)[0];
@@ -13149,15 +13160,15 @@ export default function App() {
               const allRefunded = sales.filter(a => a.refunded);
               // Apply filters
               const filtered = allRefunded.filter(a => {
-                if (repDateFrom && (a.refundDate || "") < repDateFrom) return false;
-                if (repDateTo && (a.refundDate || "") > repDateTo) return false;
+                if (repDateFrom && refundDay(a) < repDateFrom) return false;
+                if (repDateTo && refundDay(a) > repDateTo) return false;
                 if (repProduct !== "all" && a.service !== repProduct) return false;
                 if (repSoldBy !== "all" && String(a.assignedTo) !== String(repSoldBy)) return false;
                 return true;
               });
               const fullCount = filtered.filter(a => a.refundType === "full").length;
               const partialCount = filtered.filter(a => a.refundType === "partial").length;
-              const totalRefunded = filtered.reduce((s, a) => s + (a.refundAmount || 0), 0);
+              const totalRefunded = filtered.reduce((s, a) => s + refundEGP(a), 0);
               const grossSold = filtered.reduce((s, a) => s + (a.priceEGP || a.price || 0), 0);
               const refundRatePct = grossSold > 0 ? Math.round(totalRefunded / grossSold * 100) : 0;
               // By product
@@ -13166,7 +13177,7 @@ export default function App() {
                 const k = a.service || "Unknown";
                 if (!byProd[k]) byProd[k] = { count: 0, amount: 0 };
                 byProd[k].count++;
-                byProd[k].amount += (a.refundAmount || 0);
+                byProd[k].amount += refundEGP(a);
               });
               const prodArr = Object.keys(byProd).map(k => ({ name: k, ...byProd[k] })).sort((a, b) => b.amount - a.amount);
               // Most-refunded customers
@@ -13176,7 +13187,7 @@ export default function App() {
                 if (!k) return;
                 if (!byCust[k]) byCust[k] = { name: k, count: 0, amount: 0 };
                 byCust[k].count++;
-                byCust[k].amount += (a.refundAmount || 0);
+                byCust[k].amount += refundEGP(a);
               });
               const custArr = Object.values(byCust).sort((a, b) => b.amount - a.amount);
               return (
@@ -13234,19 +13245,19 @@ export default function App() {
                             Customer: a.customer, Phone: a.customerPhone || "",
                             Service: a.service, "Original Price": a.price + " " + (a.currency || "EGP"),
                             "Refund Type": a.refundType, "Refund Amount": (a.refundAmount || 0) + " " + (a.currency || "EGP"),
-                            "Refund Date": a.refundDate || "", "Refunded By": a.refundedBy || "",
+                            "Refund Date": refundDay(a), "Refunded By": a.refundedBy || "",
                           })), "refunds_" + todayStr() + ".csv")}
                           onXlsx={() => exportExcel(filtered.map(a => ({
                             Customer: a.customer, Phone: a.customerPhone || "",
                             Service: a.service, OriginalPrice: a.price, RefundType: a.refundType,
                             RefundAmount: a.refundAmount, Currency: a.currency || "EGP",
-                            RefundDate: a.refundDate || "", RefundedBy: a.refundedBy || "",
+                            RefundDate: refundDay(a), RefundedBy: a.refundedBy || "",
                           })), "refunds_" + todayStr() + ".xls", "Refunds")}
                           onPdf={() => exportPDF("Refunds Report", filtered.map(a => ({
                             Customer: a.customer, Service: a.service,
                             "Original": a.price + " " + (a.currency || "EGP"),
                             "Type": a.refundType, "Refunded": (a.refundAmount || 0) + " " + (a.currency || "EGP"),
-                            "Date": a.refundDate || "",
+                            "Date": refundDay(a),
                           })), "refunds_" + todayStr() + ".pdf")}
                         />
                       )}
@@ -13270,7 +13281,7 @@ export default function App() {
                         <div style={{ minWidth: 0, flex: 1 }}>
                           <div style={{ fontSize: t.fs.base, fontWeight: 600 }}>{a.customer}</div>
                           <div style={{ fontSize: t.fs.sm, color: t.textMuted }}>
-                            {svcIcon(a.service)} {a.service} · refunded {a.refundDate}
+                            {svcIcon(a.service)} {a.service} · refunded {refundDay(a)}
                             {a.refundedBy && " by " + a.refundedBy}
                           </div>
                         </div>
