@@ -383,7 +383,7 @@ const sb = {
 // ═══════════════════════════════════════════════════════════════════
 const ADMIN_EMAIL = "Mohamed.abdullah969@gmail.com";
 const ADMIN_WA = "201270935507";
-const BUILD_TAG = "v10.2 · refunds";  // shown under the logo so it is obvious which build is live
+const BUILD_TAG = "v10.3 · refunds";  // shown under the logo so it is obvious which build is live
 // LinkedIn brand blue — used so its alerts stand apart from the amber/red ones.
 const LI_BLUE = "#0a66c2";
 // Any service whose name mentions LinkedIn counts, so "LinkedIn verification"
@@ -3826,8 +3826,8 @@ export default function App() {
     const pmr = getMonthRange(prev);
     const curS = dashboardDone.filter(a => a.soldDate >= mr.s && a.soldDate <= mr.e);
     const prevS = dashboardDone.filter(a => a.soldDate >= pmr.s && a.soldDate <= pmr.e);
-    const curR = curS.reduce((s, a) => s + (a.priceEGP || a.price || 0), 0);
-    const prevR = prevS.reduce((s, a) => s + (a.priceEGP || a.price || 0), 0);
+    const curR = curS.reduce((s, a) => s + netRevEGP(a), 0);
+    const prevR = prevS.reduce((s, a) => s + netRevEGP(a), 0);
     const growth = prevR > 0 ? Math.round((curR - prevR) / prevR * 100) : 0;
     return { curC: curS.length, prevC: prevS.length, curR, prevR, growth };
   }, [dashboardDone]);
@@ -4231,8 +4231,8 @@ export default function App() {
     const inR = (d, s, e) => d >= s && d <= e;
     const calc = (arr) => ({
       count: arr.length,
-      rev: arr.reduce((s, x) => s + (x.priceEGP || x.price || 0), 0),
-      profit: arr.reduce((s, x) => s + ((x.priceEGP || x.price || 0) - (x.costEGP || x.costPrice || 0)), 0),
+      rev: arr.reduce((s, x) => s + netRevEGP(x), 0),
+      profit: arr.reduce((s, x) => s + (netRevEGP(x) - (x.costEGP || x.costPrice || 0)), 0),
     });
     // QTD: start of current quarter
     const quarterStart = new Date(n.getFullYear(), Math.floor(n.getMonth() / 3) * 3, 1);
@@ -4240,19 +4240,19 @@ export default function App() {
     const wtdD = getDateRange(wR.s, t0).map(day => {
       const a = sl.filter(x => x.soldDate === day);
       const d = new Date(day);
-      return { label: DAYS_SHORT[d.getDay()], count: a.length, rev: a.reduce((s, x) => s + (x.priceEGP || x.price || 0), 0) };
+      return { label: DAYS_SHORT[d.getDay()], count: a.length, rev: a.reduce((s, x) => s + netRevEGP(x), 0) };
     });
     const mtdD = getDateRange(mR.s, t0).map(day => {
       const a = sl.filter(x => x.soldDate === day);
       const d = new Date(day);
-      return { label: "" + d.getDate(), count: a.length, rev: a.reduce((s, x) => s + (x.priceEGP || x.price || 0), 0) };
+      return { label: "" + d.getDate(), count: a.length, rev: a.reduce((s, x) => s + netRevEGP(x), 0) };
     });
     const ytdM = [];
     for (let m = 0; m <= n.getMonth(); m++) {
       const ms = n.getFullYear() + "-" + String(m + 1).padStart(2, "0") + "-01";
       const me = dateToStr(new Date(n.getFullYear(), m + 1, 0));
       const f = sl.filter(a => a.soldDate && inR(a.soldDate, ms, me));
-      ytdM.push({ label: MONTHS_SHORT[m], count: f.length, rev: f.reduce((s, x) => s + (x.priceEGP || x.price || 0), 0) });
+      ytdM.push({ label: MONTHS_SHORT[m], count: f.length, rev: f.reduce((s, x) => s + netRevEGP(x), 0) });
     }
     return {
       daily: calc(sl.filter(a => a.soldDate === t0)),
@@ -7001,8 +7001,8 @@ export default function App() {
                 return true;
               });
               const pCount = filteredForPeriod.length;
-              const pRev = filteredForPeriod.reduce((s, a) => s + (a.priceEGP || a.price || 0), 0);
-              const pProfit = filteredForPeriod.reduce((s, a) => s + ((a.priceEGP || a.price || 0) - (a.costEGP || a.costPrice || 0)), 0);
+              const pRev = filteredForPeriod.reduce((s, a) => s + netRevEGP(a), 0);
+              const pProfit = filteredForPeriod.reduce((s, a) => s + (netRevEGP(a) - (a.costEGP || a.costPrice || 0)), 0);
               const pMonthLabel = dashboardMonth === "all" ? "Full Year" : MONTHS_SHORT[+dashboardMonth];
               return (
                 <div style={{ ...t.card, marginBottom: t.sp.md, borderLeft: "3px solid " + t.primary }}>
