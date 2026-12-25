@@ -383,7 +383,7 @@ const sb = {
 // ═══════════════════════════════════════════════════════════════════
 const ADMIN_EMAIL = "Mohamed.abdullah969@gmail.com";
 const ADMIN_WA = "201270935507";
-const BUILD_TAG = "v10.3 · refunds";  // shown under the logo so it is obvious which build is live
+const BUILD_TAG = "v10.4 · whatsapp sales";  // shown under the logo so it is obvious which build is live
 // LinkedIn brand blue — used so its alerts stand apart from the amber/red ones.
 const LI_BLUE = "#0a66c2";
 // Any service whose name mentions LinkedIn counts, so "LinkedIn verification"
@@ -820,6 +820,19 @@ function getDateRange(s, e) {
   const a = new Date(s), b = new Date(e);
   while (a <= b) { d.push(dateToStr(a)); a.setDate(a.getDate() + 1); }
   return d;
+}
+// A row waiting in store_sale_inbox. Website orders are always USD. A WhatsApp
+// sale recorded from chat (source "whatsapp") may be in EGP instead, and also
+// brings its cost, period and the day it was sold.
+function inboxMoney(row) {
+  const wa = row.source === "whatsapp";
+  const egp = wa && row.price_egp != null;
+  return {
+    wa,
+    currency: egp ? "EGP" : "USD",
+    total: Number(egp ? row.price_egp : row.price_usd) || 0,
+    cost: wa ? Number(egp ? row.cost_egp : row.cost_usd) || 0 : 0,
+  };
 }
 function toEgp(amt, cur) {
   return Math.round(amt * (RATES_TO_EGP[cur] || 1));
@@ -2746,7 +2759,7 @@ export default function App() {
         return n && (n === wanted || wanted.includes(n) || n.includes(wanted));
       });
 
-      const total = Number(row.price_usd) || 0;
+      const { wa, currency, total, cost } = inboxMoney(row);
       const qty = Number(row.quantity) > 0 ? Number(row.quantity) : 1;
 
       const intake = {
@@ -2755,8 +2768,10 @@ export default function App() {
         mode: "new_sale",
         images: [],
         chat: [],
-        source: "store",
+        source: wa ? "whatsapp" : "store",
         storeOrderNumber: row.order_number,
+        // The day it was sold, which can be earlier than the day it is approved.
+        ...(wa && row.sold_on ? { soldDate: String(row.sold_on).slice(0, 10) } : {}),
         fields: {
           customer: {
             name: row.customer_name || row.customer_email || "(no name)",
@@ -2781,19 +2796,22 @@ export default function App() {
             // NULL on purpose. The store does not know the subscription length,
             // and the approve step refuses to guess it because a wrong period
             // corrupts every renewal date that follows. Picked at review.
-            period_months: null,
-            currency: "USD",
+            // A WhatsApp sale carries the length the owner stated.
+            period_months: wa && row.period_months != null ? Number(row.period_months) : null,
+            ...(wa ? { cost_price: qty > 0 ? Number((cost / qty).toFixed(2)) : cost } : {}),
+            currency,
           }],
-          totals: { total, currency: "USD" },
+          totals: { total, currency },
+          ...(wa && row.note ? { notes: row.note } : {}),
           // Already paid — the store only queues an order after the money
           // landed. The order number doubles as the payment reference.
           payments: [{
             amount: total,
             reference: row.order_number,
-            method_hint: row.payment_method || "store",
+            method_hint: row.payment_method || (wa ? "whatsapp" : "store"),
           }],
         },
-        createdBy: "store",
+        createdBy: wa ? "whatsapp" : "store",
         createdAt: new Date().toISOString(),
       };
       intake.extracted = JSON.parse(JSON.stringify(intake.fields));
@@ -2828,7 +2846,7 @@ export default function App() {
 
       setSaleIntakes(p => [intake, ...p]);
       setStoreInbox(p => p.filter(x => x.order_number !== row.order_number));
-      addLog("🛒 Store order " + row.order_number + " → intake #" + intake.id);
+      addLog((wa ? "💬 WhatsApp sale " : "🛒 Store order ") + row.order_number + " → intake #" + intake.id);
     } finally {
       setStoreBusy(null);
     }
@@ -2887,7 +2905,7 @@ export default function App() {
       // Duplicate-sale guard: same customer + same total + same day already open?
       const claimedTotal = Number(f.totals?.total) || 0;
       if (claimedTotal > 0) {
-        const tdy = todayStr();
+        const tdy = intake.soldDate || todayStr();
         const possibleDup = sales.find(s =>
           !s.refunded &&
           (s.customer || "").toLowerCase().trim() === customerName.toLowerCase().trim() &&
@@ -2895,7 +2913,7 @@ export default function App() {
           (s.soldDate === tdy || s.createdDate === tdy)
         );
         if (possibleDup) {
-          if (!confirm("⚠️ POSSIBLE DUPLICATE\n\nThere's already a sale today for:\n" + possibleDup.customer + " — " + possibleDup.service + " — " + possibleDup.price + " " + (possibleDup.currency || "EGP") + "\n\nCreate another one anyway?")) return;
+          if (!confirm("⚠️ POSSIBLE DUPLICATE\n\nThere's already a sale on " + tdy + " for:\n" + possibleDup.customer + " — " + possibleDup.service + " — " + possibleDup.price + " " + (possibleDup.currency || "EGP") + "\n\nCreate another one anyway?")) return;
         }
       }
       // Payment reference duplicate guard
@@ -2935,7 +2953,7 @@ export default function App() {
       // Save this into newSale state and let user use the normal Add flow
       // OR: directly call the same code paths
       // For simplicity, we build the sale entries directly using existing logic
-      const soldDate = todayStr();
+      const soldDate = intake.soldDate || todayStr();
       const created = [];
       const transactionId = Date.now();
       // Payment waterfall: pay off line 1 fully, then line 2, etc.
@@ -2977,7 +2995,7 @@ export default function App() {
           service: L.service,
           customer: customerName,
           customerPhone: f.customer?.phone || "",
-          customerEmail: "",
+          customerEmail: intake.source === "whatsapp" ? (f.customer?.email || "") : "",
           period: L.period,
           price: L.price,
           costPrice: L.costPrice || 0,
@@ -3036,7 +3054,7 @@ export default function App() {
         created.push(entry);
       });
       setSales(p => [...created, ...p]);
-      ensureCustomer(customerName, f.customer?.phone || "", "");
+      ensureCustomer(customerName, f.customer?.phone || "", intake.source === "whatsapp" ? (f.customer?.email || "") : "");
       // Mark intake approved
       setSaleIntakes(p => p.map(i => i.id === intake.id ? {
         ...i,
@@ -9043,13 +9061,16 @@ export default function App() {
                                   padding: "9px 0", borderTop: "1px solid " + t.border }}>
                       <div style={{ minWidth: 200 }}>
                         <div style={{ fontWeight: 700, fontSize: t.fs.sm }}>
-                          {row.product_name || "—"}
+                          {inboxMoney(row).wa ? "💬 " : ""}{row.product_name || "—"}
                           <span style={{ color: t.textMuted, fontWeight: 400 }}>
                             {" "}× {row.quantity || 1}
                           </span>
                         </div>
                         <div style={{ fontSize: t.fs.xs, color: t.textMuted }}>
-                          {row.customer_name || row.customer_email || "—"} · ${Number(row.price_usd || 0).toFixed(2)} · {row.order_number}
+                          <bdi>{row.customer_name || row.customer_email || "—"}</bdi> · {inboxMoney(row).currency === "EGP"
+                            ? inboxMoney(row).total.toLocaleString() + " EGP"
+                            : "$" + inboxMoney(row).total.toFixed(2)}
+                          {inboxMoney(row).wa && " · cost " + inboxMoney(row).cost.toLocaleString()} · {row.order_number}
                         </div>
                       </div>
                       <div style={{ display: "flex", gap: 8 }}>
