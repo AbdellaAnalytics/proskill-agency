@@ -384,7 +384,7 @@ const sb = {
 // ═══════════════════════════════════════════════════════════════════
 const ADMIN_EMAIL = "Mohamed.abdullah969@gmail.com";
 const ADMIN_WA = "201270935507";
-const BUILD_TAG = "v10.5 · store products";  // shown under the logo so it is obvious which build is live
+const BUILD_TAG = "v10.6 · store cost";  // shown under the logo so it is obvious which build is live
 // LinkedIn brand blue — used so its alerts stand apart from the amber/red ones.
 const LI_BLUE = "#0a66c2";
 // Any service whose name mentions LinkedIn counts, so "LinkedIn verification"
@@ -824,15 +824,23 @@ function getDateRange(s, e) {
 }
 // A row waiting in store_sale_inbox. Website orders are always USD. A WhatsApp
 // sale recorded from chat (source "whatsapp") may be in EGP instead, and also
-// brings its cost, period and the day it was sold.
+// brings its period and the day it was sold.
+//
+// cost is the cost of the WHOLE order, in the same currency as total. A
+// website order carries the cost the store snapshotted when the order was
+// placed (cost_usd = unit cost x quantity); it used to be dropped here, so
+// every imported store sale landed with a cost of zero and its whole price
+// counted as profit. A store order placed with no cost on the product still
+// arrives as 0 and is typed in at review, as before.
 function inboxMoney(row) {
   const wa = row.source === "whatsapp";
   const egp = wa && row.price_egp != null;
+  const cost = Number(egp ? row.cost_egp : row.cost_usd);
   return {
     wa,
     currency: egp ? "EGP" : "USD",
     total: Number(egp ? row.price_egp : row.price_usd) || 0,
-    cost: wa ? Number(egp ? row.cost_egp : row.cost_usd) || 0 : 0,
+    cost: Number.isFinite(cost) && cost > 0 ? cost : 0,
   };
 }
 function toEgp(amt, cur) {
@@ -2803,7 +2811,10 @@ export default function App() {
             // corrupts every renewal date that follows. Picked at review.
             // A WhatsApp sale carries the length the owner stated.
             period_months: wa && row.period_months != null ? Number(row.period_months) : null,
-            ...(wa ? { cost_price: qty > 0 ? Number((cost / qty).toFixed(2)) : cost } : {}),
+            // Per unit, because the approve step multiplies it by qty. A store
+            // order with no cost recorded leaves the box empty rather than 0,
+            // so the reviewer sees it still needs one.
+            ...(wa || cost > 0 ? { cost_price: qty > 0 ? Number((cost / qty).toFixed(2)) : cost } : {}),
             currency,
           }],
           totals: { total, currency },
@@ -9080,7 +9091,7 @@ export default function App() {
                           <bdi>{row.customer_name || row.customer_email || "—"}</bdi> · {inboxMoney(row).currency === "EGP"
                             ? inboxMoney(row).total.toLocaleString() + " EGP"
                             : "$" + inboxMoney(row).total.toFixed(2)}
-                          {inboxMoney(row).wa && " · cost " + inboxMoney(row).cost.toLocaleString()} · {row.order_number}
+                          {inboxMoney(row).cost > 0 && " · cost " + inboxMoney(row).cost.toLocaleString()} · {row.order_number}
                         </div>
                       </div>
                       <div style={{ display: "flex", gap: 8 }}>
