@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef, Fragment } from "react";
+import { serviceForProduct, missingStoreServices } from "./storeServices.js";
 
 // ═══════════════════════════════════════════════════════════════════
 // 📱 VIEWPORT DETECTION HOOK
@@ -383,7 +384,7 @@ const sb = {
 // ═══════════════════════════════════════════════════════════════════
 const ADMIN_EMAIL = "Mohamed.abdullah969@gmail.com";
 const ADMIN_WA = "201270935507";
-const BUILD_TAG = "v10.4 · whatsapp sales";  // shown under the logo so it is obvious which build is live
+const BUILD_TAG = "v10.5 · store products";  // shown under the logo so it is obvious which build is live
 // LinkedIn brand blue — used so its alerts stand apart from the amber/red ones.
 const LI_BLUE = "#0a66c2";
 // Any service whose name mentions LinkedIn counts, so "LinkedIn verification"
@@ -1992,8 +1993,16 @@ export default function App() {
     addLog("Added service: " + n);
     setNSvcN(""); setNSvcI("📦");
   };
+  const addStoreServices = () => {
+    const missing = missingStoreServices(services);
+    if (missing.length === 0) return;
+    setServices(p => [...p, ...missingStoreServices(p)]);
+    addLog("Added " + missing.length + " store services");
+  };
   const removeService = (n) => {
-    if (!confirm("Delete service '" + n + "'?")) return;
+    // Its sales go with it, so say how many before asking.
+    const cnt = sales.filter(a => a.service === n).length;
+    if (!confirm("Delete service '" + n + "'?" + (cnt > 0 ? "\n\n⚠️ This also DELETES its " + cnt + " sale(s)." : ""))) return;
     setServices(p => p.filter(s => s.name !== n));
     setSales(p => p.filter(a => a.service !== n));
     addLog("Deleted service: " + n);
@@ -2753,11 +2762,7 @@ export default function App() {
       // the raw name rather than guessed at — the review screen is where it
       // gets corrected, and a wrong service silently books revenue to the
       // wrong line.
-      const wanted = String(row.product_name || "").toLowerCase();
-      const hit = services.find(s => {
-        const n = String(s.name || "").toLowerCase();
-        return n && (n === wanted || wanted.includes(n) || n.includes(wanted));
-      });
+      const hit = serviceForProduct(row.product_name, services);
 
       const { wa, currency, total, cost } = inboxMoney(row);
       const qty = Number(row.quantity) > 0 ? Number(row.quantity) : 1;
@@ -2844,6 +2849,11 @@ export default function App() {
         return;
       }
 
+      // A store product sold for the first time gets its own service here.
+      if (hit && hit.isNew) {
+        setServices(p => p.some(s => s.name === hit.name) ? p : [...p, { name: hit.name, icon: hit.icon }]);
+        addLog("Added service: " + hit.name);
+      }
       setSaleIntakes(p => [intake, ...p]);
       setStoreInbox(p => p.filter(x => x.order_number !== row.order_number));
       addLog((wa ? "💬 WhatsApp sale " : "🛒 Store order ") + row.order_number + " → intake #" + intake.id);
@@ -12125,6 +12135,11 @@ export default function App() {
                 </div>
                 <button onClick={addService} style={t.btnPrimary}>+ Add</button>
               </div>
+              {missingStoreServices(services).length > 0 && (
+                <button onClick={addStoreServices} style={{ ...t.btnGhost, marginTop: 10 }}>
+                  🛒 Add missing store products ({missingStoreServices(services).length})
+                </button>
+              )}
             </div>
 
             {/* Services grid */}
