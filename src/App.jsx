@@ -384,7 +384,12 @@ const sb = {
 // ═══════════════════════════════════════════════════════════════════
 const ADMIN_EMAIL = "Mohamed.abdullah969@gmail.com";
 const ADMIN_WA = "201270935507";
-const BUILD_TAG = "v10.6 · store cost";  // shown under the logo so it is obvious which build is live
+const BUILD_TAG = "v10.7 · lost imports";  // shown under the logo so it is obvious which build is live
+// Orders imported before this were checked by hand on 25 Dec 2026; the one that
+// was lost (WA-34EAB5C467) was sent again under a new number, so it must not show.
+const LOST_IMPORTS_SINCE = "2026-12-25T21:00:00Z";
+// Long enough for another open tab to finish saving what it just imported.
+const LOST_IMPORT_GRACE_MS = 3 * 60 * 1000;
 // LinkedIn brand blue — used so its alerts stand apart from the amber/red ones.
 const LI_BLUE = "#0a66c2";
 // Any service whose name mentions LinkedIn counts, so "LinkedIn verification"
@@ -1343,6 +1348,7 @@ export default function App() {
   const [storeInbox, setStoreInbox] = useState([]);
   const [storeInboxErr, setStoreInboxErr] = useState(null);
   const [storeBusy, setStoreBusy] = useState(null);
+  const [storeClaimed, setStoreClaimed] = useState([]); // imported rows, to spot any that never got saved
   const [intakeSubTab, setIntakeSubTab] = useState("new"); // new | pending | history
   const [intakeMode, setIntakeMode] = useState("new_sale"); // new_sale | payment_on_existing
   const [intakeImages, setIntakeImages] = useState([]); // [{name, mimeType, base64, sha256}]
@@ -2756,16 +2762,41 @@ export default function App() {
     }
     setStoreInboxErr(null);
     setStoreInbox(Array.isArray(r.data) ? r.data : []);
+    const c = await sb.req(
+      "/rest/v1/store_sale_inbox?status=eq.approved&handled_at=gte." + LOST_IMPORTS_SINCE
+        + "&select=*&order=handled_at.desc&limit=200"
+    );
+    if (c.ok) setStoreClaimed(Array.isArray(c.data) ? c.data : []);
   }, []);
+
+  // Import marks the row approved first and the intake is saved with the
+  // workspace a moment later. If the page closes in between, or another open tab
+  // saves an older copy over it, the order is in neither list. These are those.
+  const lostImports = storeClaimed.filter(row =>
+    Date.now() - new Date(row.handled_at).getTime() > LOST_IMPORT_GRACE_MS
+    && !saleIntakes.some(i => i.storeOrderNumber === row.order_number));
 
   useEffect(() => { if (tab === "saleIntake") loadStoreInbox(); }, [tab, loadStoreInbox]);
 
   // Turn one store order into a pending intake, then let the existing review
   // screen do the rest.
-  const importStoreOrder = async (row) => {
+  const importStoreOrder = async (row, lost = false) => {
     if (storeBusy) return;
     setStoreBusy(row.order_number);
     try {
+      if (lost) {
+        // This page may simply be older than the cloud. Ask the cloud before
+        // recording a paid order again.
+        const cloud = await sb.loadData(workspaceOwnerId);
+        if (!looksLikeWorkspace(cloud)) {
+          alert("Couldn't check the saved data. Nothing was imported, try again.");
+          return;
+        }
+        if ((cloud.saleIntakes || []).some(i => i.storeOrderNumber === row.order_number)) {
+          alert("Order " + row.order_number + " is already saved. This page is out of date, reload it.\n\nNothing was imported.");
+          return;
+        }
+      }
       // Match the store's product name to a service by name. A miss is left as
       // the raw name rather than guessed at — the review screen is where it
       // gets corrected, and a wrong service silently books revenue to the
@@ -2843,7 +2874,10 @@ export default function App() {
       // the duplicate that reaches the sales list.
       const upd = await sb.req(
         "/rest/v1/store_sale_inbox?order_number=eq." + encodeURIComponent(row.order_number)
-          + "&status=eq.pending",
+          // A lost one is already approved, so its old handled_at is the claim:
+          // the first attempt changes it and a second one matches nothing.
+          + (lost ? "&status=eq.approved&handled_at=eq." + encodeURIComponent(row.handled_at)
+                  : "&status=eq.pending"),
         {
           method: "PATCH",
           prefer: "return=representation",
@@ -2857,6 +2891,7 @@ export default function App() {
       if (!Array.isArray(upd.data) || upd.data.length === 0) {
         alert("Order " + row.order_number + " was already handled somewhere else.\n\nNothing was imported.");
         setStoreInbox(p => p.filter(x => x.order_number !== row.order_number));
+        setStoreClaimed(p => p.filter(x => x.order_number !== row.order_number));
         return;
       }
 
@@ -9072,6 +9107,31 @@ export default function App() {
                   {!storeInboxErr && storeInbox.length === 0 && (
                     <div style={{ fontSize: t.fs.xs, color: t.textMuted }}>
                       No store sales waiting. Paid website orders appear here automatically.
+                    </div>
+                  )}
+
+                  {lostImports.length > 0 && (
+                    <div style={{ marginBottom: 10, padding: 10, borderRadius: 8,
+                                  border: "1px solid #f59e0b" }}>
+                      <b style={{ fontSize: t.fs.sm, color: "#f59e0b" }}>
+                        ⚠️ Imported but not saved ({lostImports.length})
+                      </b>
+                      {lostImports.map(row => (
+                        <div key={row.order_number}
+                             style={{ display: "flex", justifyContent: "space-between", gap: 10,
+                                      alignItems: "center", flexWrap: "wrap", paddingTop: 8 }}>
+                          <div style={{ fontSize: t.fs.xs }}>
+                            <b>{row.product_name || "—"}</b> · <bdi>{row.customer_name || row.customer_email || "—"}</bdi> · {row.order_number}
+                          </div>
+                          <button onClick={() => importStoreOrder(row, true)}
+                                  disabled={storeBusy === row.order_number || !canEdit}
+                                  style={{ padding: "6px 12px", borderRadius: 6, border: "none",
+                                           background: "#b45309", color: "#fff", fontWeight: 700,
+                                           fontSize: t.fs.xs, cursor: "pointer" }}>
+                            {storeBusy === row.order_number ? "…" : "Import again"}
+                          </button>
+                        </div>
+                      ))}
                     </div>
                   )}
 
