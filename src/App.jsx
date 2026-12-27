@@ -384,7 +384,7 @@ const sb = {
 // ═══════════════════════════════════════════════════════════════════
 const ADMIN_EMAIL = "Mohamed.abdullah969@gmail.com";
 const ADMIN_WA = "201270935507";
-const BUILD_TAG = "v10.7 · lost imports";  // shown under the logo so it is obvious which build is live
+const BUILD_TAG = "v10.8 · sale date";  // shown under the logo so it is obvious which build is live
 // Orders imported before this were checked by hand on 25 Dec 2026; the one that
 // was lost (WA-34EAB5C467) was sent again under a new number, so it must not show.
 const LOST_IMPORTS_SINCE = "2026-12-25T21:00:00Z";
@@ -847,6 +847,15 @@ function inboxMoney(row) {
     total: Number(egp ? row.price_egp : row.price_usd) || 0,
     cost: Number.isFinite(cost) && cost > 0 ? cost : 0,
   };
+}
+// The day an inbox row was really sold: what the owner stated for a WhatsApp
+// sale, the day it was paid for a website order. An order imported weeks later
+// used to be dated the day it was approved, which put it in the wrong month and
+// pushed its renewal back by the same weeks. null = unknown, dated on approval.
+function inboxSoldDate(row) {
+  if (row.source === "whatsapp") return row.sold_on ? String(row.sold_on).slice(0, 10) : null;
+  const paid = row.paid_at ? new Date(row.paid_at) : null;
+  return paid && !isNaN(paid.getTime()) ? dateToStr(paid) : null;
 }
 function toEgp(amt, cur) {
   return Math.round(amt * (RATES_TO_EGP[cur] || 1));
@@ -2815,7 +2824,7 @@ export default function App() {
         source: wa ? "whatsapp" : "store",
         storeOrderNumber: row.order_number,
         // The day it was sold, which can be earlier than the day it is approved.
-        ...(wa && row.sold_on ? { soldDate: String(row.sold_on).slice(0, 10) } : {}),
+        ...(inboxSoldDate(row) ? { soldDate: inboxSoldDate(row) } : {}),
         fields: {
           customer: {
             name: row.customer_name || row.customer_email || "(no name)",
@@ -9151,7 +9160,8 @@ export default function App() {
                           <bdi>{row.customer_name || row.customer_email || "—"}</bdi> · {inboxMoney(row).currency === "EGP"
                             ? inboxMoney(row).total.toLocaleString() + " EGP"
                             : "$" + inboxMoney(row).total.toFixed(2)}
-                          {inboxMoney(row).cost > 0 && " · cost " + inboxMoney(row).cost.toLocaleString()} · {row.order_number}
+                          {inboxMoney(row).cost > 0 && " · cost " + inboxMoney(row).cost.toLocaleString()}
+                          {inboxSoldDate(row) && " · sold " + inboxSoldDate(row)} · {row.order_number}
                         </div>
                       </div>
                       <div style={{ display: "flex", gap: 8 }}>
